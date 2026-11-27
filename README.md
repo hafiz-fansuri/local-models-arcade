@@ -1,56 +1,97 @@
-# Local Models
+# Local Models Arcade
 
-Start Ollama, then open `Launch.cmd`. Select **Start** on the animated welcome screen and create a local account or sign in. Open `Monitor.cmd` and sign in with the same account to see its charts. The monitor updates every three seconds and shows up to 100 completed attempts. Use the **Animation** toggle to pause the ASCII characters during your session.
+**A Windows desktop workspace for your local Ollama models.** Chat with Qwen, work with attachments, and create files for Obsidian or VS Code. A separate monitor shows latency, token use, and request outcomes. The ASCII companions animate while the models work.
 
-Both windows use `data/chat.sqlite3`. The first account inherits the existing unassigned conversations and metrics. Later accounts start with their own history and charts. Passwords are verified using per-account salts and scrypt hashes. The database and local Obsidian and project files remain accessible to programs with the same Windows file permissions. The login controls which account data is shown inside Local Models.
+![Local Models Arcade desktop chat with an ASCII companion, separate model tabs, and the Attach File button](docs/readme/chat.jpg)
 
-The `turns` table holds completed prompts and replies by account and model. The `activity` table tracks outcomes, latency, Ollama-reported token counts, API requests, tool executions, and recent context size. Successful turns and metrics commit together. Telemetry contains no message text. The SQLite file and its directory are excluded from Git.
+## Get started
 
-## Send a message or save a file
+You need **Windows**, **Python 3.10+ with Tkinter**, and **Ollama** running locally. Install the exact model tags used by the app if they do not already appear in `ollama list`.
 
-Type a request and press **Enter** or click **Enter**. Use **Shift+Enter** to insert a newline.
+```powershell
+ollama pull qwen3.5:2b-q4_K_M
+ollama pull qwen2.5-coder:3b-instruct-q4_K_M
+```
 
-- General chat follows the selected model tab.
-- “Create an Obsidian note named Project ideas.md” saves a Markdown file in the vault and opens it in Obsidian.
-- “Write a VS Code Python file named example.py that prints Hello” saves a source file in the workspace and opens it in VS Code.
-- “Edit local-models/README.md to fix the typo in the heading” drafts an edit to that exact path and opens a diff. **Save file** applies the change. Closing the preview discards it.
+1. Open [Launch.cmd](Launch.cmd) and select **Start**. Create a local account or sign in.
+2. Choose **Chat + tools** or **Coding**, type a message, and press **Enter**. Use **Shift+Enter** for a new line.
+3. Open [Monitor.cmd](Monitor.cmd) and sign in with the same account to view request metrics.
 
-File-like requests use a short structured routing call with no chat history. Ordinary questions bypass routing. File generation sends the instruction and existing file contents when editing, with a shared 6,500-character limit and a 1,536-token output cap. New files save automatically and require a free filename. An existing folder can be specified with a relative path. Edits need review, and a stale preview is rejected if the file changed before saving. The dashboard logs routing and generation counts and timing. File contents stay in the destination or edit preview rather than entering SQLite chat history.
+| Tab | Ollama tag | Typical uses |
+| --- | --- | --- |
+| Chat + tools | `qwen3.5:2b-q4_K_M` | Summaries, note drafting, screenshots, and the local clock |
+| Coding | `qwen2.5-coder:3b-instruct-q4_K_M` | Code explanations, examples, and project file drafts |
 
-## Attach local files
+## Work with files
 
-Choose **Attach File** and then ask a question or request a new file based on the attachments. Attachments stay selected for follow-up requests until you click **Clear**. The app extracts content locally and sends only a bounded excerpt to Ollama. The original file is read-only and isn't copied into the chat database. Replies can quote attached content and are saved with your chat.
+| Example request | Result |
+| --- | --- |
+| “Write a Python function to read a CSV.” | Returns code in chat. |
+| “Create an Obsidian note named Project ideas.md.” | Saves a new Markdown note and opens it in Obsidian. |
+| “Create a VS Code file named example.py that prints Hello.” | Saves a new file in the workspace and opens it in VS Code. |
+| “Edit README.md to fix the typo in the heading.” | Shows a diff. Save applies the edit, while closing the review discards it. |
 
-You can select up to four files per request, up to 20 MB each. The app reads plain text, source code and CSV, PDF text from the first ten pages, Office Open XML documents and presentations, Excel sheets, OpenDocument files, EPUB text, common images and ZIP file listings. An image or a scanned PDF's first page uses the vision-capable chat model, with up to two images per request. Large documents and spreadsheets are excerpts. Unsupported binaries, audio and video are represented by metadata. ZIP contents are listed without extracting or running them.
+For a new file in a specific existing folder, include a relative path. Existing files need review. If the file changes after the preview was generated, the app asks you to review the new version before writing.
 
-PDF, Excel and image extraction use optional local packages. Install readers when needed with `python -m pip install PyMuPDF openpyxl Pillow`.
+Use **Attach File** to add up to four files, each up to 20 MB. The app extracts bounded excerpts from text, code, CSV, PDF, Office and OpenDocument formats, and EPUB. It can attach up to two images to a request, including a scanned PDF's first page. ZIP archives provide a file listing. Unsupported binaries, audio, and video provide metadata. Use **Clear** to remove attachments before your next message.
 
-The monitor charts latency and token use across the latest 24 attempts, plus the mix of chat, file drafts and failures across the latest 100. Charts and the request table read the existing SQLite metrics.
+Optional readers enable PDF, Excel, and image extraction.
 
-## State transitions
+```powershell
+python -m pip install PyMuPDF openpyxl Pillow
+```
 
-| Area | Transitions | Behavior |
-|---|---|---|
-| Entry | Welcome → sign in or create account → signed in | Both windows use the same local credentials. Sign out returns to the welcome screen. |
-| Desktop | Ready → generating → ready, review, or failed | One worker per window. Generation and review lock model selection, attachments and submission. A failed history read keeps the draft available for retry. |
-| Model selection | Chat ↔ Coding while idle | The selected model determines the transcript, inference target, and whether the local clock is available. |
-| Inference | Request → final answer, tool round, or failure | Only valid local-clock calls execute. The app allows three requests per submission and skips tool execution on the last round. |
-| Persistence | Inference → SQLite commit or failure | A database write failure displays the generated reply as unsaved. |
-| File requests | Route → generate → auto-save or review | New paths save automatically. An explicit filename takes priority over the model suggestion. Existing files need diff approval, and a change detected after preview blocks the save. |
-| Review | Waiting → save, discard, or remain in review | Closing the review discards it. Save failure leaves the review visible and leaves the original file intact when the stale-file check blocks the write. |
-| Attachments | Empty → selected → extracted → readable context or metadata | Extraction is bounded. A visible selection persists until Clear or sign-out. Image context switches to the vision-capable model. |
-| Window exit | Idle → closed | A close request during generation or review leaves the window open to finish the action. |
-| Dashboard | Awaiting data → reporting or read error | Refresh retries automatically. The monitor opens SQLite read-only. |
-| Companion | Idle → working, review, or attention | The character follows request state and the active inference model. Animation can pause independently. |
+## Request workflow
 
-## Context and token use
+```mermaid
+flowchart TD
+    Start["Enter message in Local Models"] --> Intent{"Explicit file request?"}
+    Intent -->|General chat| Chat["Selected Ollama model"]
+    Intent -->|Write or edit a file| Route["Local model selects destination and file action"]
+    Route --> Draft["Local model generates file contents"]
+    Draft --> Exists{"File already exists?"}
+    Exists -->|New path| Save["Save and open in Obsidian or VS Code"]
+    Exists -->|Existing path| Review["Show diff and wait for confirmation"]
+    Review -->|Save| Save
+    Review -->|Discard| Ready["Return to chat"]
+    Chat --> Store["Save reply and metrics to local SQLite"]
+    Draft --> Metrics["Record inference metrics"]
+    Store --> Monitor["Separate read-only monitor"]
+    Metrics --> Monitor
+```
 
-The app sends up to four recent complete turns within the combined 6,500-character input budget. Older turns stay in SQLite and remain visible. The character budget approximates model tokens. Both models use a 4,096-token context and a 768-token response cap. The model stays loaded for up to 30 seconds between requests. A tool follow-up sends context again, and the monitor sums Ollama's reported counts across those requests.
+## Request monitor
 
-Gmail MCP remains an external integration described in the Obsidian research note. The desktop chat currently exposes the local clock.
+![Local Models Monitor showing response latency, input and output token charts, request outcomes, and a request table](docs/readme/monitor.jpg)
 
-Run the checks with `python -B -m unittest discover` from the workspace root.
+The monitor refreshes every three seconds. The charts show the latest 24 attempts for latency and tokens, and the latest 100 for outcomes. The request table includes model, outcome, elapsed time, tokens, API calls, tool calls, and history turns.
 
-## Deployment
+![Measured latency and token counts for four synthetic prompts run through the local Ollama models](docs/readme/sample-run.png)
 
-The launchers run the Windows Tkinter edition. Its Ollama endpoint, SQLite database, and file integrations stay on the device.
+Both screenshots use a temporary demo account. The sample charts report one run on the development laptop. Cold model loads and different prompts can change your results.
+
+## Local storage and context
+
+- **Accounts and chat:** SQLite stores conversations and metrics by local account in `data/chat.sqlite3`. The first account inherits unassigned history. Passwords use salted scrypt hashes. Windows file permissions still govern access to the database and saved files.
+- **Attachments:** The app reads the chosen files and sends bounded content to local Ollama. Original attachments are kept outside chat history. Saved replies may include excerpts.
+- **Context:** The app uses a 4,096-token model context and sends up to four recent complete turns within a 6,500-character input budget. Chat uses a 768-token response cap. File drafts use up to 1,536 output tokens.
+- **Tools:** The chat model can call the device clock. Gmail MCP is a separate integration and requires further setup.
+
+## Developer checks
+
+Run from this README’s directory.
+
+```powershell
+python -B -m unittest discover
+```
+
+| State | Handling |
+| --- | --- |
+| Welcome → sign in → ready | The app and monitor use the same local credentials. Signing out returns to welcome. |
+| Ready → generating → ready or failed | One worker per window. Model switching and duplicate sends stay disabled until it finishes. A failed history read leaves your draft available for retry. |
+| Generating → file review | Existing-file edits enter a review state. Discard preserves the original file. Failed saves keep the preview available. |
+| Inference → tool follow-up → final reply | Only valid clock calls execute. A request is limited to three model rounds. |
+| Reply → SQLite commit or unsaved reply | Chat and metrics commit together. The app displays a generated reply if saving fails. |
+| Monitor → update or read error | The monitor reads SQLite without changing request data and retries on the next refresh. |
+
+The [Windows launcher](Launch.cmd) runs the Tkinter app on the same device as Ollama, the SQLite database, and your files.
