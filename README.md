@@ -53,4 +53,4 @@ Run the checks with `python -B -m unittest discover -s local-models` from the wo
 
 ## Deployment
 
-The launchers run a Windows Tkinter desktop app. Its Ollama endpoint, SQLite database, and file integrations are on the device. A Vercel deployment would require a separate browser frontend and a choice of a local companion or hosted backend and durable storage. The current release runs locally with the included launchers.
+The launchers run the Windows Tkinter edition. Its Ollama endpoint, SQLite database, and file integrations stay on the device. [Hosted Arcade](web/README.md) is the separate Vercel browser edition with hosted inference and durable Postgres storage.

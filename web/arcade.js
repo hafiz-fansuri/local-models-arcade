@@ -69,7 +69,7 @@ function paint() {
   $('messages').replaceChildren();
   const selected = rows.filter((row) => row.mode === $('mode').value && row.reply).reverse();
   if (!selected.length) bubble('ARCADE', 'Start with a message. You can attach a file before sending.');
-  for (const row of selected) { bubble('YOU', row.prompt); bubble('QWEN', row.reply, row.filename); }
+  for (const row of selected) { bubble('YOU', row.prompt); bubble('ASSISTANT', row.reply, row.filename); }
   $('messages').scrollTop = $('messages').scrollHeight;
   const ok = rows.filter((row) => row.outcome === 'success').length;
   const stats = [['Requests',rows.length],['Success',rows.length ? Math.round(ok*100/rows.length)+'%' : '—'],
@@ -111,6 +111,7 @@ $('clear').onclick = resetAttachment;
 $('attachment').onchange = async () => {
   const file = $('attachment').files[0]; if (!file) return;
   attachment={};
+  $('send').disabled=true;
   try {
     if (['image/png','image/jpeg','image/webp'].includes(file.type)) {
       if (file.size > 1000000) throw new Error('Choose an image under 1 MB.');
@@ -126,11 +127,12 @@ $('attachment').onchange = async () => {
     }
     $('attachment-label').textContent=file.name; $('clear').hidden=false;
   } catch (error) { resetAttachment(); $('state').textContent=error.message || 'Could not read that file.'; }
+  finally { $('send').disabled=busy; }
 };
 $('composer').addEventListener('submit', async (event) => {
   event.preventDefault();
-  if (busy) return;
-  busy=true; $('state').textContent='Qwen is working…';
+  if (busy || $('send').disabled) return;
+  busy=true; $('state').textContent='The model is working…';
   const controls = ['send','mode','attachment','clear','logout','refresh'];
   controls.forEach(id => { $(id).disabled=true; });
   const prompt = $('message').value;

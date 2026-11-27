@@ -10,4 +10,6 @@ Set these production environment variables in Vercel:
 - `DATABASE_URL` or `POSTGRES_URL`: the connection string for a new dedicated Neon database.
 - `AI_GATEWAY_API_KEY`: optional on Vercel when OIDC is enabled.
 
+Vercel may require team payment-card verification before enabling AI Gateway requests, including requests covered by free credits. An existing OpenAI-compatible provider can instead be configured with `ARCADE_PROVIDER_BASE_URL`, `ARCADE_PROVIDER_API_KEY`, and `ARCADE_CHAT_MODEL`. Set `ARCADE_VISION_MODEL` or `ARCADE_CODING_MODEL` when those features need a different model. Keep both provider keys and bearer tokens server-side.
+
 Run `npm ci` and `npm test` from this directory. Deploy this directory as the Vercel project root.

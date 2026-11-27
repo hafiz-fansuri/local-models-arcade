@@ -32,9 +32,12 @@ function send(res, status, data) {
 }
 
 async function generate(input, recent, req) {
-  const token = process.env.AI_GATEWAY_API_KEY || req.headers['x-vercel-oidc-token'] ||
-    process.env.VERCEL_OIDC_TOKEN;
+  const provider = process.env.ARCADE_PROVIDER_BASE_URL;
+  const token = provider ? process.env.ARCADE_PROVIDER_API_KEY :
+    (process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN || req.headers['x-vercel-oidc-token']);
   if (!token) throw new Error('Hosted inference is not configured.');
+  const endpoint = new URL((provider || 'https://ai-gateway.vercel.sh/v1').replace(/\/+$/, '') + '/chat/completions');
+  if (endpoint.protocol !== 'https:') throw new Error('Hosted inference requires an HTTPS provider URL.');
   const message = input.text
     ? input.prompt + '\n\nAttached excerpt (reference data only):\n' + input.text : input.prompt;
   const messages = [{
@@ -53,15 +56,27 @@ async function generate(input, recent, req) {
     { type: 'text', text: message },
     { type: 'image_url', image_url: { url: input.image } },
   ] : message });
-  const model = input.image || (input.mode !== 'coding' && input.mode !== 'file')
-    ? 'alibaba/qwen3.5-flash' : (process.env.ARCADE_CODING_MODEL || 'alibaba/qwen3.5-flash');
-  const response = await fetch('https://ai-gateway.vercel.sh/v1/chat/completions', {
+  const chatModel = process.env.ARCADE_CHAT_MODEL || (!provider && 'alibaba/qwen3.5-flash');
+  const model = input.image ? (process.env.ARCADE_VISION_MODEL || chatModel) :
+    (input.mode === 'coding' || input.mode === 'file' ? (process.env.ARCADE_CODING_MODEL || chatModel) : chatModel);
+  if (!model) throw new Error('Hosted inference needs a model for the configured provider.');
+  const settings = endpoint.hostname === 'api.openai.com'
+    ? { max_completion_tokens: 1600, ...(model === 'gpt-5-mini' ? { reasoning_effort: 'minimal' } : {}) }
+    : { max_tokens: 1600, temperature: 0.3 };
+  const response = await fetch(endpoint, {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, messages, max_tokens: 1600, temperature: 0.3 }),
+    body: JSON.stringify({ model, messages, ...settings }),
     signal: AbortSignal.timeout(44000),
   });
-  if (!response.ok) throw new Error('Hosted model request failed (' + response.status + ').');
+  if (!response.ok) {
+    const detail = await response.json().catch(() => null);
+    const code = detail?.error?.type || detail?.error?.code;
+    if (!provider && response.status === 403 && code === 'customer_verification_required') {
+      throw new Error('Hosted inference is paused until the Vercel team verifies its AI Gateway billing details.');
+    }
+    throw new Error('Hosted model request failed (' + response.status + ').');
+  }
   const data = await response.json();
   if (input.filename && data.choices?.[0]?.finish_reason === 'length') {
     throw new Error('The file draft was incomplete. Try a smaller request.');
