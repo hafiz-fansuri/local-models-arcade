@@ -1,8 +1,0 @@
-{
-  "name": "local-models-arcade-web",
-  "version": "1.0.0",
-  "private": true,
-  "type": "module",
-  "scripts": { "test": "node --test" },
-  "dependencies": { "@neondatabase/serverless": "1.2.2" }
-}

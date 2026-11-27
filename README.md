@@ -49,8 +49,8 @@ The app sends up to four recent complete turns within the combined 6,500-charact
 
 Gmail MCP remains an external integration described in the Obsidian research note. The desktop chat currently exposes the local clock.
 
-Run the checks with `python -B -m unittest discover -s local-models` from the workspace root.
+Run the checks with `python -B -m unittest discover` from the workspace root.
 
 ## Deployment
 
-The launchers run the Windows Tkinter edition. Its Ollama endpoint, SQLite database, and file integrations stay on the device. [Hosted Arcade](web/README.md) is the separate Vercel browser edition with hosted inference and durable Postgres storage.
+The launchers run the Windows Tkinter edition. Its Ollama endpoint, SQLite database, and file integrations stay on the device.
