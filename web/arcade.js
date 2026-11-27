@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const frames = ['  /\\_/\\  \n ( o.o ) \n  > ^ <', '  /\\_/\\  \n ( -.- ) \n  > ^ <',
                 '   _|*   \n  [O_O]  \n  \\|_|/'];
-let busy = false, tick = 0, rows = [], attachment = {};
+let busy = false, connected = false, tick = 0, rows = [], attachment = {};
 $('motion').checked = !matchMedia('(prefers-reduced-motion: reduce)').matches;
 function animate() {
   const index = $('motion').checked ? tick++ : 0;
@@ -84,7 +84,16 @@ function paint() {
   chart('tokens',shown.map(row => [row.input_tokens,row.output_tokens]),2,'Input and output tokens for the latest ' + shown.length + ' requests');
 }
 async function reload() {
-  try { rows = (await api()).rows; showConsole(true); paint(); }
+  try {
+    const result = await api();
+    rows = result.rows;
+    connected = result.connected;
+    $('provider-status').textContent = connected ? 'OpenRouter free models connected' : 'Connect an OpenRouter account. No credit purchase is needed.';
+    $('provider').querySelector('a').textContent = connected ? 'Reconnect OpenRouter' : 'Connect OpenRouter';
+    $('send').disabled = !connected || busy;
+    showConsole(true);
+    paint();
+  }
   catch (error) {
     if (error.status === 401) showConsole(false);
     else ($( 'console').hidden ? $('login-status') : $('state')).textContent = error.message;
@@ -96,7 +105,7 @@ $('login').addEventListener('submit', async (event) => {
   catch (error) { $('login-status').textContent=error.message; }
 });
 $('logout').onclick = async () => {
-  try { await api({action:'logout'}); rows=[]; resetAttachment(); $('message').value=''; paint(); showConsole(false); }
+  try { await api({action:'logout'}); rows=[]; connected=false; resetAttachment(); $('message').value=''; paint(); showConsole(false); }
   catch (error) { $('state').textContent=error.message; }
 };
 $('mode').onchange = () => {
@@ -127,7 +136,7 @@ $('attachment').onchange = async () => {
     }
     $('attachment-label').textContent=file.name; $('clear').hidden=false;
   } catch (error) { resetAttachment(); $('state').textContent=error.message || 'Could not read that file.'; }
-  finally { $('send').disabled=busy; }
+  finally { $('send').disabled=busy || !connected; }
 };
 $('composer').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -141,8 +150,13 @@ $('composer').addEventListener('submit', async (event) => {
     if ($('message').value === prompt) $('message').value='';
     $('state').textContent='Saved to history'; await reload();
   } catch(error) { $('state').textContent=error.message; }
-  finally { busy=false; controls.forEach(id => { $(id).disabled=false; }); }
+  finally { busy=false; controls.forEach(id => { $(id).disabled=false; }); $('send').disabled=!connected; }
 });
 $('refresh').onclick = reload;
 window.addEventListener('resize', () => { if (!$('console').hidden) paint(); });
+const status = new URLSearchParams(location.search).get('provider');
+if (status === 'connected' || status === 'error') {
+  $('state').textContent = status === 'connected' ? 'Free inference connected' : 'OpenRouter connection was incomplete';
+  history.replaceState(null, '', location.pathname);
+}
 reload();

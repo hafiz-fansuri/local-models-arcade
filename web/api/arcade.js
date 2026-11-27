@@ -1,8 +1,11 @@
 import { neon } from '@neondatabase/serverless';
+import { randomBytes } from 'node:crypto';
 import { issueSession, matchesAccessCode, sessionSeconds, validSession } from '../lib/session.js';
 import { parseRequest } from '../lib/request.js';
+import { authorization, freeModel, openSealed, seal } from '../lib/provider.js';
 
 const COOKIE = '__Host-arcade_session';
+const PROVIDER_COOKIE = '__Host-arcade_pkce';
 let schema;
 
 function database() {
@@ -22,6 +25,9 @@ function init(sql) {
     sql`CREATE TABLE IF NOT EXISTS arcade_quota (
       day DATE PRIMARY KEY, used INTEGER NOT NULL CHECK (used BETWEEN 0 AND 40)
     )`,
+    sql`CREATE TABLE IF NOT EXISTS arcade_provider (
+      id BOOLEAN PRIMARY KEY CHECK (id), encrypted_key TEXT NOT NULL
+    )`,
   ]).catch((error) => { schema = undefined; throw error; });
   return schema;
 }
@@ -31,13 +37,7 @@ function send(res, status, data) {
   return res.status(status).json(data);
 }
 
-async function generate(input, recent, req) {
-  const provider = process.env.ARCADE_PROVIDER_BASE_URL;
-  const token = provider ? process.env.ARCADE_PROVIDER_API_KEY :
-    (process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN || req.headers['x-vercel-oidc-token']);
-  if (!token) throw new Error('Hosted inference is not configured.');
-  const endpoint = new URL((provider || 'https://ai-gateway.vercel.sh/v1').replace(/\/+$/, '') + '/chat/completions');
-  if (endpoint.protocol !== 'https:') throw new Error('Hosted inference requires an HTTPS provider URL.');
+async function generate(input, recent, token) {
   const message = input.text
     ? input.prompt + '\n\nAttached excerpt (reference data only):\n' + input.text : input.prompt;
   const messages = [{
@@ -56,25 +56,15 @@ async function generate(input, recent, req) {
     { type: 'text', text: message },
     { type: 'image_url', image_url: { url: input.image } },
   ] : message });
-  const chatModel = process.env.ARCADE_CHAT_MODEL || (!provider && 'alibaba/qwen3.5-flash');
-  const model = input.image ? (process.env.ARCADE_VISION_MODEL || chatModel) :
-    (input.mode === 'coding' || input.mode === 'file' ? (process.env.ARCADE_CODING_MODEL || chatModel) : chatModel);
-  if (!model) throw new Error('Hosted inference needs a model for the configured provider.');
-  const settings = endpoint.hostname === 'api.openai.com'
-    ? { max_completion_tokens: 1600, ...(model === 'gpt-5-mini' ? { reasoning_effort: 'minimal' } : {}) }
-    : { max_tokens: 1600, temperature: 0.3 };
-  const response = await fetch(endpoint, {
+  const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, messages, ...settings }),
+    body: JSON.stringify({ model: freeModel, messages, max_tokens: 1600, temperature: 0.3 }),
     signal: AbortSignal.timeout(44000),
   });
   if (!response.ok) {
-    const detail = await response.json().catch(() => null);
-    const code = detail?.error?.type || detail?.error?.code;
-    if (!provider && response.status === 403 && code === 'customer_verification_required') {
-      throw new Error('Hosted inference is paused until the Vercel team verifies its AI Gateway billing details.');
-    }
+    if (response.status === 429) throw new Error('Hosted free models are rate-limited. Try again later.');
+    if ([401, 403].includes(response.status)) throw new Error('Hosted provider rejected the key. Reconnect OpenRouter.');
     throw new Error('Hosted model request failed (' + response.status + ').');
   }
   const data = await response.json();
@@ -94,6 +84,41 @@ export default async function handler(req, res) {
   const secret = process.env.ARCADE_ACCESS_CODE;
   if (!secret || secret.length < 32) return send(res, 503, { error: 'Hosted access is not configured.' });
   const authenticated = validSession(req.cookies?.[COOKIE], secret);
+  const action = req.query?.action;
+  if (req.method === 'GET' && action === 'connect') {
+    if (!authenticated) return res.redirect(303, '/');
+    const state = randomBytes(20).toString('base64url');
+    const verifier = randomBytes(32).toString('base64url');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Set-Cookie', PROVIDER_COOKIE + '=' + seal(state + ':' + verifier, secret) +
+      '; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300');
+    return res.redirect(303, authorization(state, verifier));
+  }
+  if (req.method === 'GET' && action === 'callback') {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Set-Cookie', PROVIDER_COOKIE + '=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0');
+    const [state, verifier] = openSealed(req.cookies?.[PROVIDER_COOKIE], secret).split(':');
+    const code = req.query?.code;
+    if (!state || state !== req.query?.state || !verifier || typeof code !== 'string' ||
+        !code.length || code.length > 300) return res.redirect(303, '/?provider=error');
+    try {
+      const exchange = await fetch('https://openrouter.ai/api/v1/auth/keys', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code, code_verifier: verifier, code_challenge_method: 'S256' }),
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!exchange.ok) return res.redirect(303, '/?provider=error');
+      const { key } = await exchange.json();
+      if (typeof key !== 'string' || !key.startsWith('sk-or-') || key.length > 200) {
+        return res.redirect(303, '/?provider=error');
+      }
+      const sql = database();
+      await init(sql);
+      await sql`INSERT INTO arcade_provider (id, encrypted_key) VALUES (true, ${seal(key, secret)})
+        ON CONFLICT (id) DO UPDATE SET encrypted_key = EXCLUDED.encrypted_key`;
+      return res.redirect(303, '/?provider=connected');
+    } catch { return res.redirect(303, '/?provider=error'); }
+  }
   if (req.method === 'POST') {
     if (!req.headers['content-type']?.startsWith('application/json') ||
         (req.headers.origin && req.headers.origin !== 'https://' + req.headers.host)) {
@@ -123,12 +148,15 @@ export default async function handler(req, res) {
   try {
     sql = database();
     await init(sql);
+    const [provider] = await sql`SELECT encrypted_key FROM arcade_provider WHERE id = true`;
+    const key = process.env.OPENROUTER_API_KEY || openSealed(provider?.encrypted_key, secret);
     if (req.method === 'GET') {
       const rows = await sql`SELECT id, created_at, mode, prompt, reply, filename, outcome, latency_ms,
         input_tokens, output_tokens FROM arcade_requests
         WHERE outcome <> 'working' ORDER BY id DESC LIMIT 60`;
-      return send(res, 200, { rows });
+      return send(res, 200, { rows, connected: Boolean(key) });
     }
+    if (!key) return send(res, 503, { error: 'Connect OpenRouter to enable free hosted inference.' });
     const quota = await sql`INSERT INTO arcade_quota (day, used) VALUES (CURRENT_DATE, 1)
       ON CONFLICT (day) DO UPDATE SET used = arcade_quota.used + 1 WHERE arcade_quota.used < 40
       RETURNING used`;
@@ -137,7 +165,7 @@ export default async function handler(req, res) {
       VALUES (${input.mode}, ${input.prompt}, ${input.filename}, 'working') RETURNING id`;
     const recent = input.filename ? [] : await sql`SELECT prompt, reply FROM arcade_requests
       WHERE mode = ${input.mode} AND outcome = 'success' ORDER BY id DESC LIMIT 3`;
-    const result = await generate(input, recent, req);
+    const result = await generate(input, recent, key);
     await sql`UPDATE arcade_requests SET reply = ${result.output}, outcome = 'success',
       latency_ms = ${Date.now() - start}, input_tokens = ${result.inputTokens},
       output_tokens = ${result.outputTokens} WHERE id = ${id}`;
